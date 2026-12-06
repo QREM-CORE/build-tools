@@ -14,7 +14,9 @@ TESTBENCHES = $(patsubst tb/%.sv,%,$(wildcard tb/*_tb.sv))
 BUILD_TOOLS_DIR := $(dir $(lastword $(MAKEFILE_LIST)))
 
 VERILATOR_JOBS ?= 4
-VERILATOR_FLAGS = --binary -j $(VERILATOR_JOBS) --timing --trace -Wall -Wno-fatal
+WAVES          ?= 0
+SIM_ARGS       ?=
+VERILATOR_FLAGS = --binary -j $(VERILATOR_JOBS) --timing $(if $(filter 1,$(WAVES)),--trace) -Wall -Wno-fatal
 
 # =====================
 # STANDARD TARGETS
@@ -34,20 +36,29 @@ run_all: build.f
 	done
 
 run_%: build.f
-	@echo "=== Running $* with $(SIM) ==="
+	@echo "=== Running $* with $(SIM) (WAVES=$(WAVES)) ==="
 ifeq ($(SIM), verilator)
 	verilator --version
+ifeq ($(WAVES), 1)
+	@printf 'module __vcd_dumper; initial begin $$dumpfile("%s.vcd"); $$dumpvars(0, %s); end endmodule\nbind %s __vcd_dumper u___vcd_dumper();\n' "$*" "$*" "$*" > __vcd_dump_$*.sv
+	verilator $(VERILATOR_FLAGS) $(INCDIRS) --top-module $* -f build.f tb/$*.sv __vcd_dump_$*.sv
+	@rm -f __vcd_dump_$*.sv
+else
 	verilator $(VERILATOR_FLAGS) $(INCDIRS) --top-module $* -f build.f tb/$*.sv
-	bash -c "set -o pipefail; ./obj_dir/V$* 2>&1 | tee $*.log"
+endif
+	bash -c "set -o pipefail; ./obj_dir/V$* $(SIM_ARGS) 2>&1 | tee $*.log"
 else
 	vlib work
 	vlog -work work -sv $(INCDIRS) -f build.f tb/$*.sv
 
-	@echo 'vcd file "$*.vcd"' > run_$*.macro
+	@rm -f run_$*.macro
+ifeq ($(WAVES), 1)
+	@echo 'vcd file "$*.vcd"' >> run_$*.macro
 	@echo 'vcd add -r /$*/*' >> run_$*.macro
+endif
 	@echo 'run -all' >> run_$*.macro
 	@echo 'quit' >> run_$*.macro
-	vsim -c -do run_$*.macro work.$* -l $*.log
+	vsim -c -do run_$*.macro work.$* $(SIM_ARGS) -l $*.log
 	@rm -f run_$*.macro
 endif
 
@@ -80,4 +91,4 @@ synth_asic: build.f get_sky130
 EXTRA_CLEAN ?=
 
 clean:
-	rm -rf work *.vcd transcript vsim.wlf run_*.macro *.log obj_dir build.f metrics.ys $(SYNTH_LOGDIR)/metrics-*.log $(EXTRA_CLEAN)
+	rm -rf work *.vcd transcript vsim.wlf run_*.macro __vcd_dump_*.sv *.log obj_dir build.f metrics.ys $(SYNTH_LOGDIR)/metrics-*.log $(EXTRA_CLEAN)
